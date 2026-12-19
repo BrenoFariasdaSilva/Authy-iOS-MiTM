@@ -24,6 +24,10 @@ def entry(size=20, **overrides):
 
 
 class OfflineTests(unittest.TestCase):
+    class Terminal:
+        def isatty(self):
+            return True
+
     def test_rfc6238_appendix_b(self):
         for algorithm, size, expected in [
             ("SHA1", 20, ("94287082", "07081804", "65353130")),
@@ -45,7 +49,8 @@ class OfflineTests(unittest.TestCase):
         data = {"success": True, "decrypted_authenticator_tokens": tokens}
         log = io.StringIO()
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(log), \
-                contextlib.redirect_stderr(log), patch("getpass.getpass", side_effect=responses) as read, \
+                contextlib.redirect_stderr(log), patch("offline_totp.sys.stdin", self.Terminal()), \
+                patch("getpass.getpass", side_effect=responses) as read, \
                 patch("offline_totp.time.time", side_effect=times):
             path = os.path.join(folder, "export")
             generate_uris.handle_uri_generation(data, "Aegis", path, verify=verify)
@@ -102,8 +107,19 @@ class OfflineTests(unittest.TestCase):
             warnings.warn("Cannot hide input", getpass.GetPassWarning)
             self.fail("continued after warning")
 
-        with patch("getpass.getpass", side_effect=fallback), contextlib.redirect_stdout(io.StringIO()):
+        with patch("offline_totp.sys.stdin", self.Terminal()), \
+             patch("getpass.getpass", side_effect=fallback), contextlib.redirect_stdout(io.StringIO()):
             self.assertIn("hidden input unavailable", offline_totp.compare_entry(entry()))
+
+    def test_redirected_input_never_opens_hidden_prompt(self):
+        class RedirectedInput:
+            def isatty(self):
+                return False
+
+        with patch("offline_totp.sys.stdin", RedirectedInput()), \
+             patch("getpass.getpass") as prompt, contextlib.redirect_stdout(io.StringIO()):
+            self.assertIn("hidden input unavailable", offline_totp.compare_entry(entry()))
+        prompt.assert_not_called()
 
     def test_reject_batch_before_prompt(self):
         for change in (dict(token_type="hotp"), dict(type="hotp"), dict(period=0),
