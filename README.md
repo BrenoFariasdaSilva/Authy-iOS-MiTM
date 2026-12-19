@@ -403,9 +403,35 @@ The backup password is requested through a masked terminal prompt by default. Fo
 
 ### Step 4: Decrypting tokens
 
-Save the downloaded encrypted capture in a private location. `make` asks for the path to this capture and prompts for the backup password. It creates a random private directory under the OS temporary directory and prints its path. Decrypted credentials, URI files, optional Proton import and optional QR images go there. QR images are skipped unless you answer `y` to the warning. Each QR image contains a reusable secret; generation is entirely local.
+Save the downloaded encrypted capture in a private location. `make` runs the unified interactive CLI, asks for the capture path and target, and prompts for the backup password. It creates a random private directory under the OS temporary directory and prints its path. Decrypted credentials, URI files, optional Proton import and optional QR images go there. QR images are skipped unless you answer `y` to the warning. Each QR image contains a reusable secret; generation is entirely local.
 
 For a chosen directory, create a private directory outside the repository and set `AUTHY_OUTPUT_DIR` before running `make`. On macOS/Linux, use `mkdir -m 700 /path/to/private-export`; existing directories must have no group or other permissions. Run steps individually with `python decrypt.py --input /path/to/capture.json --output-dir /path/to/private-export`, followed by the URI step with the same output directory. The URI and QR steps read the previous export in that directory. QR generation requires `python generate_qr_codes.py --generate --output-dir /path/to/private-export`.
+
+#### Unified command line
+
+Run `python main.py --help` (or `python3 main.py --help` on macOS/Linux) to see the modes. `python main.py` and `make run` retain the guided flow. For repeatable runs, supply all paths and the target explicitly:
+
+```sh
+python3 main.py check --input /path/to/capture.json
+python3 main.py decrypt --input /path/to/capture.json --output-dir /path/to/private-export
+python3 main.py export --input /path/to/private-export/decrypted_tokens.json --output-dir /path/to/private-export --target Aegis
+python3 main.py verify --input /path/to/private-export/decrypted_tokens.json
+```
+
+On Windows PowerShell, use the same options with `python` and Windows paths:
+
+```powershell
+python main.py check --input C:\private\capture.json
+python main.py decrypt --input C:\private\capture.json --output-dir C:\private\export
+python main.py export --input C:\private\export\decrypted_tokens.json --output-dir C:\private\export --target Aegis
+python main.py verify --input C:\private\export\decrypted_tokens.json
+```
+
+`check` tests installed dependencies and required capture fields without decrypting or printing secrets. `verify` compares decrypted entries with Authy offline through masked prompts and writes no files; `export --verify` performs that comparison before export. Valid targets are `2FA`, `Aegis`, `Google Authenticator`, `Microsoft Authenticator`, and `Proton Authenticator`. Quote names containing spaces. Add `--qr` to `export` only when local QR images are needed. QR generation is off by default.
+
+The backup password is read from a masked prompt in an interactive terminal or from `BACKUP_PASSWORD` already present in the process environment. Set it through a secret manager or inherited environment for automation; do not put the password in a command argument or shell assignment that could enter history. A missing password in a noninteractive process fails. Use a new private output directory for each export because existing files are never overwritten. The separate `decrypt.py`, `generate_uris.py`, and `generate_qr_codes.py` commands remain available for compatibility; the latter two retain their interactive or explicit opt-in behavior.
+
+These command forms were exercised on macOS. Windows and Linux syntax is documented but has not been run on those systems.
 
 New files are created with private permissions where the OS supports them. Existing files are never overwritten; choose a fresh directory for another run. A failed batch removes files created in that batch, but does not remove existing exports. On Windows, filesystem ACLs and hard-link support vary; review your directory's ACLs before using it. OS temporary folders, SSDs and cloud-synced folders may retain copies or backups; deletion is not guaranteed secure erasure.
 

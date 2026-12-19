@@ -104,12 +104,12 @@ def handle_uri_generation(json_data, app_choice, output_filename, *, verify=Fals
         print("Offline comparison only. Check automatic clock sync. "
               "Entries follow decrypted file order. Export includes unverified entries. "
               "Retry if close to a refresh. Keep Authy until each entry matches.")
+    statuses = []
     for index, token in enumerate(tokens, 1):
         print(f"Entry {index}: structurally valid")
-        if verify:
-            print(f"Entry {index}: {compare_entry(token)}")
-        else:
-            print(f"Entry {index}: not checked, unverified")
+        status = compare_entry(token) if verify else "not checked, unverified"
+        statuses.append(status)
+        print(f"Entry {index}: {status}")
     items = sorted(({"name": token["name"], "uri": _uri(token)} for token in tokens),
                    key=lambda item: item["name"].casefold())
     result = {"URIs": items}
@@ -122,6 +122,7 @@ def handle_uri_generation(json_data, app_choice, output_filename, *, verify=Fals
         files["proton_authenticator.json"] = json.dumps(proton, indent=4).encode()
     write_batch(os.path.dirname(os.path.abspath(output_filename)), files)
     print(f"Generated {len(items)} structurally valid URIs")
+    return statuses
 
 
 def main():
