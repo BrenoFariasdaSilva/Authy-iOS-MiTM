@@ -2,12 +2,12 @@
 import argparse
 import json
 import os
-import sys
 import urllib.parse
 import uuid
 
 from decrypt import CredentialError, _base32_secret
 from offline_totp import compare_entry
+from secret_files import output_dir, write_batch
 
 APPS = ("2FA", "Aegis", "Google Authenticator", "Microsoft Authenticator", "Proton Authenticator")
 
@@ -107,25 +107,20 @@ def handle_uri_generation(json_data, app_choice, output_filename, *, verify=Fals
     for index, token in enumerate(tokens, 1):
         print(f"Entry {index}: structurally valid")
         if verify:
-            # Display account labels only on the interactive terminal.
-            if sys.stdout.isatty():
-                print(ascii(token["issuer"]), ascii(token["name"]))
             print(f"Entry {index}: {compare_entry(token)}")
         else:
             print(f"Entry {index}: not checked, unverified")
     items = sorted(({"name": token["name"], "uri": _uri(token)} for token in tokens),
                    key=lambda item: item["name"].casefold())
     result = {"URIs": items}
-    with open(output_filename + ".json", "w", encoding="utf-8") as output:
-        json.dump(result, output, indent=4)
-    with open(output_filename + ".txt", "w", encoding="utf-8") as output:
-        output.writelines(item["uri"] + "\n" for item in items)
+    files = {os.path.basename(output_filename) + ".json": json.dumps(result, indent=4).encode(),
+             os.path.basename(output_filename) + ".txt": "".join(item["uri"] + "\n" for item in items).encode()}
     if app_choice == "Proton Authenticator":
         proton = {"version": 1, "entries": [
             {"id": str(uuid.uuid4()), "content": {"uri": item["uri"],
              "entry_type": "Totp", "name": item["name"]}, "note": None} for item in items]}
-        with open("proton_authenticator.json", "w", encoding="utf-8") as output:
-            json.dump(proton, output, indent=4)
+        files["proton_authenticator.json"] = json.dumps(proton, indent=4).encode()
+    write_batch(os.path.dirname(os.path.abspath(output_filename)), files)
     print(f"Generated {len(items)} structurally valid URIs")
 
 
@@ -133,16 +128,19 @@ def main():
     parser = argparse.ArgumentParser(allow_abbrev=False, description="Export validated TOTP credentials.")
     parser.add_argument("--verify", action="store_true",
                         help="optionally compare each entry with Authy offline before export")
+    parser.add_argument("--output-dir", default=os.getenv("AUTHY_OUTPUT_DIR"))
+    parser.add_argument("--input")
     args = parser.parse_args()
     try:
+        if not args.output_dir:
+            raise ValueError("output directory required")
         choice = get_app_choice()
-        with open("decrypted_tokens.json", encoding="utf-8") as source:
-            handle_uri_generation(source.read(), choice, "URIs", verify=args.verify)
+        directory = output_dir(args.output_dir)
+        with open(args.input or directory / "decrypted_tokens.json", encoding="utf-8") as source:
+            handle_uri_generation(source.read(), choice, str(directory / "URIs"), verify=args.verify)
+        print(f"Exports written to {directory}")
         return 0
-    except (OSError, CredentialError) as error:
-        for path in ("URIs.json", "URIs.txt", "proton_authenticator.json"):
-            if os.path.exists(path):
-                os.remove(path)
+    except (OSError, ValueError, CredentialError):
         print("URI generation failed")
         return 1
 

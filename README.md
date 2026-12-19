@@ -399,21 +399,26 @@ First, you must ensure you have [Python 3.13.1+](https://www.python.org) install
   - On Mac/Linux, run `source venv/bin/activate`
 4. Install the required dependencies by running `pip install -r requirements.txt`
 
-After that, inside the repository folder, copy the `.env-example` file to a new file named `.env` and open it in a text editor. Replace `YOUR_AUTHY_BACKUP_PASSWORD_HERE` with your actual Authy backup password, then save and close the file.
+The backup password is requested through a masked terminal prompt by default. For controlled automation, set `BACKUP_PASSWORD` in the process environment; avoid shell history, checked-in files, and persistent `.env` files. This tool does not load `.env` automatically. Never paste a password into a command line argument.
 
 ### Step 4: Decrypting tokens
 
-Assuming you i've installed all of the requirements in the previous step, you can now decrypt your tokens.
-Inside the repository folder, ensure you have the `authenticator_tokens.json` file you downloaded in Step 2 is in the same folder as the scripts (i.e., the root of the repository, `Authy-iOS-MiTM`). After that, run `make`, which will run the `main.py` script that will call all of the three scripts (`authenticador_tokens.py`, `generate_uris.py`, and `generate_qr_codes.py`) to decrypt your tokens, generate URIs for them (saved in the `URIs.txt` and `URIs.json` files), and optionally generate QR codes for them.
+Save the downloaded encrypted capture in a private location. `make` asks for the path to this capture and prompts for the backup password. It creates a random private directory under the OS temporary directory and prints its path. Decrypted credentials, URI files, optional Proton import and optional QR images go there. QR images are skipped unless you answer `y` to the warning. Each QR image contains a reusable secret; generation is entirely local.
 
-The script will prompt you for your backup password if you didn't create the `.env` file, which does not show in the terminal for privacy reasons. After entering your password and hitting Enter, you should have a `decrypted_tokens.json` file, which contains the decrypted authenticator seeds from your Authy account. Please note that this JSON file is not in a standard format that you can import to other authenticator apps. The file that you can import to other authenticator apps is the `URIs.json` file, which contains the URIs for each of your tokens in a format that is compatible with the authenticator app that you choose during the `generate_uris.py` script execution (`Select an authenticator app to generate URIs for: (1. 2FA, 2. Aegis, 3. Google Authenticator, 4. Microsoft Authenticator, 5. Proton Authenticator`).
+For a chosen directory, create a private directory outside the repository and set `AUTHY_OUTPUT_DIR` before running `make`. On macOS/Linux, use `mkdir -m 700 /path/to/private-export`; existing directories must have no group or other permissions. Run steps individually with `python decrypt.py --input /path/to/capture.json --output-dir /path/to/private-export`, followed by the URI step with the same output directory. The URI and QR steps read the previous export in that directory. QR generation requires `python generate_qr_codes.py --generate --output-dir /path/to/private-export`.
+
+New files are created with private permissions where the OS supports them. Existing files are never overwritten; choose a fresh directory for another run. A failed batch removes files created in that batch, but does not remove existing exports. On Windows, filesystem ACLs and hard-link support vary; review your directory's ACLs before using it. OS temporary folders, SSDs and cloud-synced folders may retain copies or backups; deletion is not guaranteed secure erasure.
+
+After import, move the exports into the selected authenticator and protect or deliberately remove the local files and encrypted capture. Do not leave reusable seeds or QR images in a shared or synced folder.
+
+**Safe exit checklist:** On the iOS device, set Settings → Wi-Fi → your network → Configure Proxy to Off. Remove the user-installed mitmproxy profile in Settings → General → VPN & Device Management, and disable/remove its trust under Settings → General → About → Certificate Trust Settings. Confirm normal network access. These are manual device steps; the scripts do not change iOS settings or Authy account state.
 
 ### Optional offline comparison before migration
 
-With the virtual environment active and `decrypted_tokens.json` ready, run the URI step directly before importing anything. This regenerates the usual exports. The default `make` flow skips comparison and labels each entry **not checked, unverified**.
+With the virtual environment active and `decrypted_tokens.json` ready, run the URI step directly before importing anything. Use a fresh private output directory or move the earlier URI exports before rerunning; existing files are not overwritten. The default `make` flow skips comparison and labels each entry **not checked, unverified**.
 
 ```sh
-python generate_uris.py --verify
+python generate_uris.py --verify --output-dir /path/to/private-export
 ```
 
 1. Select the target app. Check automatic clock synchronization on the device running Authy and the computer running the tool. Use a private terminal. Entries appear in decrypted file order, before sorting for export.
@@ -449,7 +454,7 @@ The comparison uses the exported SHA1, SHA256 or SHA512 algorithm, 6–8 digits 
 This file can be imported directly into Proton Authenticator. The script will automatically create this file for you if you select Proton Authenticator as your target app. Other apps use the standard `URIs.json` and `URIs.txt` files.
 
 > [!NOTE]
-Credential export now rejects the whole batch if any entry fails validation. It reports only the count, token identifier, and a safe reason, exits with a nonzero status, and does not write a decrypted file or downstream URI exports. A padding failure may indicate a wrong backup password or damaged ciphertext.
+Credential export now rejects the whole batch if any entry fails validation. It reports only the count, entry number, and a safe reason, exits with a nonzero status, and does not create a new decrypted file or downstream URI exports. Existing exports remain untouched. A padding failure may indicate a wrong backup password or damaged ciphertext.
 
 The captured `authenticator_tokens` schema supplies `digits`, but does not supply algorithm or period. For its 6-digit authenticator entries, this tool assumes SHA1 and 30 seconds, consistent with the existing export behavior and the usual Authy authenticator account flow. This is an interoperability assumption, not a value proven by the captured metadata or required by RFC 6238. Entries with other digit lengths require explicit `algorithm` and `period` metadata; unknown token types fail. A null `unique_iv` represents Authy's legacy zero IV, as documented by the repository's earlier compatibility change. Decrypted seeds are expected to be Base32 text; only an explicitly marked `seed_encoding: "raw"` entry is interpreted as key bytes and encoded into Base32. Compare each entry with Authy before relying on a migration.
 
@@ -475,7 +480,7 @@ To resolve or prevent these issues:
   - **macOS/Linux**
 4. As a fallback, use the `URIs.json` file — it contains all **otpauth URIs** your authenticator app can import directly.
   - Most apps (Google Authenticator, Authy, Bitwarden, etc.) support importing from URIs.
-  - Alternatively, use an external QR generator that accepts **otpauth URIs**.
+  - Generate QR images locally with `generate_qr_codes.py --generate`; images contain reusable secrets.
 
 ---
 
@@ -485,7 +490,7 @@ The `URIs.json` file serves as a direct backup of all generated **TOTP URIs**.
 If QR generation fails, you can still:
 
 - Import `URIs.json` directly into your preferred authenticator app; or  
-- Use an online/offline QR generator that accepts **otpauth://** URIs to recreate the QR codes.
+- Generate QR images locally with `generate_qr_codes.py --generate` if needed. Never submit **otpauth://** URIs to an online QR service.
 
 ---
 

@@ -90,8 +90,7 @@ class CredentialTests(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()):
                     generate_qr_codes.generate_qr_codes_for_uris({"URIs": items}, os.path.join(directory, "qr"))
                 self.assertEqual(image.call_count, 2)
-                filenames = [call.args[0] for call in image.return_value.save.call_args_list]
-                self.assertEqual(len(set(filenames)), 2)
+                self.assertEqual(len(os.listdir(os.path.join(directory, "qr"))), 2)
 
     def test_end_to_end_failure_has_no_exports_or_success(self):
         with tempfile.TemporaryDirectory() as directory:
