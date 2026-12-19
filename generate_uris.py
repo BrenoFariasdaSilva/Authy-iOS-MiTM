@@ -4,6 +4,7 @@ import json
 import os
 import urllib.parse
 import uuid
+import time
 
 from decrypt import CredentialError, _base32_secret
 from offline_totp import compare_entry
@@ -100,6 +101,12 @@ def extract_uri_name(uri):
 
 def handle_uri_generation(json_data, app_choice, output_filename, *, verify=False):
     tokens = _validated_batch(json_data, app_choice)
+    if app_choice == "2FA":
+        # The 2FAS importer filters entries whose secret is already present.
+        # A repeated secret in this batch would therefore silently lose an account.
+        secrets = [token["decrypted_seed"].upper() for token in tokens]
+        if len(secrets) != len(set(secrets)):
+            raise CredentialError("2FAS export rejected: duplicate secret would be skipped")
     if verify:
         print("Offline comparison only. Check automatic clock sync. "
               "Entries follow decrypted file order. Export includes unverified entries. "
@@ -115,6 +122,27 @@ def handle_uri_generation(json_data, app_choice, output_filename, *, verify=Fals
     result = {"URIs": items}
     files = {os.path.basename(output_filename) + ".json": json.dumps(result, indent=4).encode(),
              os.path.basename(output_filename) + ".txt": "".join(item["uri"] + "\n" for item in items).encode()}
+    if app_choice == "Aegis":
+        files["aegis_uris.txt"] = files[os.path.basename(output_filename) + ".txt"]
+    if app_choice == "2FA":
+        now = int(time.time() * 1000)
+        services = []
+        for position, token in enumerate(tokens):
+            services.append({"name": token["issuer"] or token["name"],
+                             "secret": token["decrypted_seed"], "updatedAt": now,
+                             "type": None, "serviceTypeID": None,
+                             "otp": {"link": _uri(token), "label": token["name"],
+                                     "account": token["name"], "issuer": token["issuer"],
+                                     "digits": token["digits"], "period": token["period"],
+                                     "algorithm": token["algorithm"], "counter": None,
+                                     "tokenType": "TOTP", "source": "manual"},
+                             "order": {"position": position}, "badge": None,
+                             "icon": None, "groupId": None})
+        backup = {"services": services, "groups": [], "updatedAt": now,
+                  "schemaVersion": 4, "appVersionCode": 0,
+                  "appVersionName": "Authy-iOS-MiTM", "appOrigin": "android",
+                  "account": None, "servicesEncrypted": None, "reference": None}
+        files["twofas_backup.2fas"] = json.dumps(backup, ensure_ascii=False, indent=2).encode()
     if app_choice == "Proton Authenticator":
         proton = {"version": 1, "entries": [
             {"id": str(uuid.uuid4()), "content": {"uri": item["uri"],
@@ -122,6 +150,7 @@ def handle_uri_generation(json_data, app_choice, output_filename, *, verify=Fals
         files["proton_authenticator.json"] = json.dumps(proton, indent=4).encode()
     write_batch(os.path.dirname(os.path.abspath(output_filename)), files)
     print(f"Generated {len(items)} structurally valid URIs")
+    print(f"{app_choice}: successful={len(items)} unsupported=0 skipped=0")
     return statuses
 
 

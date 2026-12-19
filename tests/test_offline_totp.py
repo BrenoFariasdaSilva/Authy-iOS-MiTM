@@ -48,10 +48,10 @@ class OfflineTests(unittest.TestCase):
                 contextlib.redirect_stderr(log), patch("getpass.getpass", side_effect=responses) as read, \
                 patch("offline_totp.time.time", side_effect=times):
             path = os.path.join(folder, "export")
-            generate_uris.handle_uri_generation(data, "2FA", path, verify=verify)
+            generate_uris.handle_uri_generation(data, "Aegis", path, verify=verify)
             if not verify:
                 read.assert_not_called()
-            self.assertEqual(sorted(os.listdir(folder)), ["export.json", "export.txt"])
+            self.assertEqual(sorted(os.listdir(folder)), ["aegis_uris.txt", "export.json", "export.txt"])
             with open(path + ".json") as source:
                 result = json.load(source)
             self.assertEqual(len(result["URIs"]), len(tokens))

@@ -119,7 +119,7 @@ class SecretFileTests(unittest.TestCase):
                 self.assertNotIn("synthetic password", result.stdout + result.stderr)
                 self.assertNotIn("otpauth://", result.stdout + result.stderr)
             self.assertEqual({p.name for p in directory.iterdir()},
-                             {"decrypted_tokens.json", "URIs.json", "URIs.txt", "Generated QR Codes"})
+                             {"decrypted_tokens.json", "URIs.json", "URIs.txt", "twofas_backup.2fas", "Generated QR Codes"})
             qr = list((directory / "Generated QR Codes").iterdir())
             self.assertEqual(len(qr), 1)
             self.assertEqual(qr[0].read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
