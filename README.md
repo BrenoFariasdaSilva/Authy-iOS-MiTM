@@ -408,6 +408,22 @@ Inside the repository folder, ensure you have the `authenticator_tokens.json` fi
 
 The script will prompt you for your backup password if you didn't create the `.env` file, which does not show in the terminal for privacy reasons. After entering your password and hitting Enter, you should have a `decrypted_tokens.json` file, which contains the decrypted authenticator seeds from your Authy account. Please note that this JSON file is not in a standard format that you can import to other authenticator apps. The file that you can import to other authenticator apps is the `URIs.json` file, which contains the URIs for each of your tokens in a format that is compatible with the authenticator app that you choose during the `generate_uris.py` script execution (`Select an authenticator app to generate URIs for: (1. 2FA, 2. Aegis, 3. Google Authenticator, 4. Microsoft Authenticator, 5. Proton Authenticator`).
 
+### Optional offline comparison before migration
+
+With the virtual environment active and `decrypted_tokens.json` ready, run the URI step directly before importing anything. This regenerates the usual exports. The default `make` flow skips comparison and labels each entry **not checked, unverified**.
+
+```sh
+python generate_uris.py --verify
+```
+
+1. Select the target app. Check automatic clock synchronization on the device running Authy and the computer running the tool. Use a private terminal. Entries appear in decrypted file order, before sorting for export.
+2. For each account, wait for Authy to show a newly refreshed code. You can switch between Authy and the terminal on one device. Type `y`, press Enter, then type the code including any leading zeros and press Enter. Both prompts hide input. Press Enter at the first prompt to skip the entry.
+3. **Manually matched** means the entered code matched the locally generated TOTP for that entry and time step only. **Mismatched** means the two codes differed. Check the account, clock and parameters, then retry with a fresh code. **Inconclusive** means the input was invalid, hidden input was unavailable, the clock moved backwards, or timing was unsafe. Rerun the command and skip other entries to retry.
+
+The comparison uses the exported SHA1, SHA256 or SHA512 algorithm, 6–8 digits and period in seconds. It rejects comparisons that cross a time step during code entry or finish within two seconds of a boundary. Periods of four seconds or less leave too little time for manual checks. Unsupported token types fail validation before any comparison.
+
+**Export still includes unverified entries**, including mismatches. Keep Authy available and resolve them before migrating. The tool contacts no provider or Authy API and saves no comparison codes or results. The decrypted file and URI, Proton and QR exports still contain secrets. Keep them private.
+
 ### Proton Authenticator support
 
 **Proton Authenticator** requires a specific JSON format for bulk import, which is different from the standard `URIs.json` file. When you select Proton Authenticator in the script, it will generate a file named `proton_authenticator.json` with the required format:
@@ -435,7 +451,7 @@ This file can be imported directly into Proton Authenticator. The script will au
 > [!NOTE]
 Credential export now rejects the whole batch if any entry fails validation. It reports only the count, token identifier, and a safe reason, exits with a nonzero status, and does not write a decrypted file or downstream URI exports. A padding failure may indicate a wrong backup password or damaged ciphertext.
 
-The captured `authenticator_tokens` schema supplies `digits`, but does not supply algorithm or period. For its 6-digit authenticator entries, this tool assumes SHA1 and 30 seconds, consistent with the existing export behavior and the usual Authy authenticator account flow. This is an interoperability assumption, not a value proven by the captured metadata or required by RFC 6238. Entries with other digit lengths require explicit `algorithm` and `period` metadata; unknown token types fail. A null `unique_iv` represents Authy's legacy zero IV, as documented by the repository's earlier compatibility change. Decrypted seeds are expected to be Base32 text; only an explicitly marked `seed_encoding: "raw"` entry is interpreted as key bytes and encoded into Base32. Verify an exported code against its source service before relying on a migration.
+The captured `authenticator_tokens` schema supplies `digits`, but does not supply algorithm or period. For its 6-digit authenticator entries, this tool assumes SHA1 and 30 seconds, consistent with the existing export behavior and the usual Authy authenticator account flow. This is an interoperability assumption, not a value proven by the captured metadata or required by RFC 6238. Entries with other digit lengths require explicit `algorithm` and `period` metadata; unknown token types fail. A null `unique_iv` represents Authy's legacy zero IV, as documented by the repository's earlier compatibility change. Decrypted seeds are expected to be Base32 text; only an explicitly marked `seed_encoding: "raw"` entry is interpreted as key bytes and encoded into Base32. Compare each entry with Authy before relying on a migration.
 
 RFC 6238 defines TOTP and recommends a 30-second time step, while allowing SHA256 and SHA512; it does not prove a captured account's parameters. Google's [Key URI Format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format) specifies the Base32 `secret`, label, issuer and optional algorithm, digits and period URI parameters. [RFC 6238](https://datatracker.ietf.org/doc/html/rfc6238) is the primary TOTP specification.
 
