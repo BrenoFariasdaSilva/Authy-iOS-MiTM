@@ -445,6 +445,23 @@ The backup password is read from a masked prompt in an interactive terminal or f
 
 These command forms were exercised on macOS. Windows and Linux syntax is documented but has not been run on those systems.
 
+#### Synthetic regression tests
+
+From the repository root, use Python 3.12 or 3.13 and run the same checks as CI:
+
+```sh
+python3 -m venv /tmp/authy-synthetic-tests
+/tmp/authy-synthetic-tests/bin/python -m pip install -r requirements.txt
+/tmp/authy-synthetic-tests/bin/python -m pip check
+/tmp/authy-synthetic-tests/bin/python -m compileall -q decrypt.py generate_uris.py generate_qr_codes.py offline_totp.py secret_files.py main.py tests
+/tmp/authy-synthetic-tests/bin/python tests/run_suite.py
+git diff --check
+```
+
+On Windows, replace the virtual environment path with a private temporary path and use its `Scripts\python.exe`. The runner prints the number of collected tests and exits unsuccessfully for empty collection, errors, or failed assertions. GitHub Actions runs this suite on Python 3.12 and 3.13 on Ubuntu, macOS, and Windows; the tests do not contact Authy or destination apps. Platform results should be read from the workflow for the exact commit being evaluated. Target app import behavior is not validated by this suite.
+
+To add a case, build an encrypted token with `tests/test_credentials.py`'s `token()` helper and an obviously dummy password or seed. Write capture and export files only under `tempfile.TemporaryDirectory()`, then assert on decoded output or a specific rejection and the absence of partial files. `tests/test_pipeline_regressions.py` shows full stage examples; `tests/test_offline_totp.py` checks the public RFC 6238 vectors. Never add captured account data, real seeds, passwords, or generated exports to the repository or CI artifacts.
+
 New files are created with private permissions where the OS supports them. Existing files are never overwritten; choose a fresh directory for another run. A failed batch removes files created in that batch, but does not remove existing exports. On Windows, filesystem ACLs and hard-link support vary; review your directory's ACLs before using it. OS temporary folders, SSDs and cloud-synced folders may retain copies or backups; deletion is not guaranteed secure erasure.
 
 After import, move the exports into the selected authenticator and protect or deliberately remove the local files and encrypted capture. Do not leave reusable seeds or QR images in a shared or synced folder.
