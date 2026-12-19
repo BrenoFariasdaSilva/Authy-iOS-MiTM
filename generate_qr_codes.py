@@ -1,119 +1,70 @@
-import json # For reading and writing JSON files
-import os # For file and directory operations
-import qrcode # For generating QR codes
+"""Render validated OTP URI exports as QR codes."""
+import json
+import os
 import re
-from main import BackgroundColors, Style, verbose_output, verify_filepath_exists # Importing necessary functions and constants from main.py
-from tqdm import tqdm # For displaying a progress bar
+import urllib.parse
 
-def read_uris_file(input_file: str) -> dict:
-   """
-   Reads and loads the URIs JSON file.
+import qrcode
+from tqdm import tqdm
 
-   :param input_file: Path to the JSON file containing URIs
-   :return: Dictionary with URIs data
-   :raises FileNotFoundError: If the file does not exist
-   :raises json.JSONDecodeError: If the JSON file is invalid
-   """
-
-   with open(input_file, "r", encoding="utf-8") as f: # Open the input file in read mode
-      return json.load(f) # Load the JSON data from the file
+from decrypt import CredentialError, _base32_secret
 
 
-def validate_uris_data(uris_data: dict, input_file: str) -> bool:
-   """
-   Validates that the URIs data is not empty and contains the key "URIs".
-
-   :param uris_data: Dictionary with URIs data
-   :param input_file: Path to the input file (for error messages)
-   :return: True if valid, False otherwise
-   """
-
-   if not uris_data or "URIs" not in uris_data: # Check if the data is empty or does not contain "URIs"
-      print(f"{BackgroundColors.RED}ERROR: No 'URIs' key found in {BackgroundColors.CYAN}{input_file}{BackgroundColors.RED}. Please check the file format.{Style.RESET_ALL}")
-      return False # Output error message if validation fails
-   return True # Return True if the data is valid
+def read_uris_file(input_file):
+    with open(input_file, encoding="utf-8") as source:
+        return json.load(source)
 
 
-def create_output_folder(folder_name: str):
-   """
-   Creates the output folder if it does not already exist.
-
-   :param folder_name: Name of the folder to create
-   """
-
-   if not verify_filepath_exists(folder_name): # Check if the folder does not exist
-      os.makedirs(folder_name) # Create the folder if it does not exist
-
-
-def generate_qr_code(uri, filename):
-   """
-   Generates a QR code from a URI and saves it to a file.
-
-   :param uri: The URI to encode in the QR code
-   :param filename: The name of the file to save the QR code image
-   :return: None
-   """
-
-   verbose_output(f"{BackgroundColors.GREEN}Generating QR code for URI: {BackgroundColors.CYAN}{uri}{Style.RESET_ALL}") # Output the verbose message
-   
-   img = qrcode.make(uri) # Generate QR code
-   img.save(filename) # Save the QR code image to the specified file
-
-def sanitize_filename(filename):
-   # This regex removes characters that are illegal in Windows/macOS/Linux
-   # Illegal: < > : " / \ | ? *
-   return re.sub(r'[<>:"/\\|?*]', '_', filename)
+def validate_uris_data(data, input_file="URIs.json"):
+    if not isinstance(data, dict) or not isinstance(data.get("URIs"), list) or not data["URIs"]:
+        raise CredentialError("invalid URI batch")
+    for item in data["URIs"]:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise CredentialError("invalid URI entry")
+        uri = item.get("uri")
+        if not isinstance(uri, str):
+            raise CredentialError("invalid URI entry")
+        parsed = urllib.parse.urlsplit(uri)
+        if parsed.scheme != "otpauth" or parsed.netloc != "totp" or not parsed.path.startswith("/"):
+            raise CredentialError("invalid URI")
+        params = urllib.parse.parse_qs(parsed.query, strict_parsing=True, keep_blank_values=True)
+        if set(params) != {"secret", "issuer", "algorithm", "digits", "period"}:
+            raise CredentialError("invalid URI parameters")
+        try:
+            _base32_secret(params["secret"][0])
+            digits, period = int(params["digits"][0]), int(params["period"][0])
+        except (ValueError, IndexError):
+            raise CredentialError("invalid URI parameters") from None
+        if len(params["secret"]) != 1 or params["algorithm"] not in (["SHA1"], ["SHA256"], ["SHA512"]) or not 6 <= digits <= 8 or not 1 <= period <= 3600:
+            raise CredentialError("invalid URI parameters")
+        if urllib.parse.unquote(parsed.path[1:].split(":", 1)[-1]) != item["name"]:
+            raise CredentialError("URI label mismatch")
+    return True
 
 
-def generate_qr_codes_for_uris(uris_data: dict, folder_name: str):
-   """
-   Iterates through URIs and generates QR codes for each one.
+def sanitize_filename(name):
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).rstrip(". ") or "credential"
 
-   :param uris_data: Dictionary containing the URIs
-   :param folder_name: Name of the folder to save QR codes
-   """
 
-   for item in tqdm(uris_data["URIs"], desc=f"{BackgroundColors.CYAN}Generating QR Codes{BackgroundColors.GREEN}", unit="QR"): # Loop through each URI in the data
-      name = sanitize_filename(item["name"].rstrip(".")) # Get the name for the QR code and remove trailing dot
-      uri = item["uri"] # Get the URI to encode in the QR code
-      filename = os.path.join(folder_name, f"{name}.png") # Construct filename
-      generate_qr_code(uri, filename) # Generate and save the QR code
+def generate_qr_codes_for_uris(data, folder_name):
+    validate_uris_data(data)
+    os.makedirs(folder_name, exist_ok=True)
+    for index, item in enumerate(tqdm(data["URIs"], desc="Generating QR Codes", unit="QR"), 1):
+        filename = f"{index:04d}_{sanitize_filename(item['name'])}.png"
+        qrcode.make(item["uri"]).save(os.path.join(folder_name, filename))
 
 
 def main():
-   """
-   Main function to generate QR codes from URIs.
-
-   :return: None
-   """
-
-   print(f"{BackgroundColors.BOLD}{BackgroundColors.GREEN}Welcome to the {BackgroundColors.CYAN}QR Code Generator{BackgroundColors.GREEN} Program!{Style.RESET_ALL}", end="\n\n") # Output the Welcome message
-
-   input_file = "URIs.json" # Input file containing URIs
-   folder_name = "Generated QR Codes" # Folder to save the generated QR codes
-
-   try: # Attempt to read the URIs from the input file
-      uris_data = read_uris_file(input_file) # Read the URIs from the input file
-
-      if not validate_uris_data(uris_data, input_file): # If the URIs data is invalid
-         return # Exit if the JSON structure is invalid
-
-      create_output_folder(folder_name) # Create the output folder if it does not exist
-      generate_qr_codes_for_uris(uris_data, folder_name) # Generate QR codes for the URIs
-
-   except FileNotFoundError: # If the input file does not exist
-      print(f"{BackgroundColors.RED}ERROR: {BackgroundColors.CYAN}{input_file}{BackgroundColors.RED} not found. Please ensure the file exists.{Style.RESET_ALL}")
-   except Exception as e: # Catch any other exceptions
-      print(f"{BackgroundColors.RED}ERROR: An unexpected error occurred: {str(e)}{Style.RESET_ALL}")
-
-   print(f"\n{BackgroundColors.BOLD}{BackgroundColors.CYAN}QR Code Generation{BackgroundColors.GREEN} program completed!{Style.RESET_ALL}", end="\n\n") # Output completion message
+    try:
+        data = read_uris_file("URIs.json")
+        validate_uris_data(data)
+        generate_qr_codes_for_uris(data, "Generated QR Codes")
+        print("QR codes generated")
+        return 0
+    except (OSError, ValueError, CredentialError):
+        print("QR generation failed")
+        return 1
 
 
 if __name__ == "__main__":
-   """
-   This is the standard boilerplate that calls the main() function.
-
-   :return: None
-   """
-
-   main() # Call the main function
+    raise SystemExit(main())

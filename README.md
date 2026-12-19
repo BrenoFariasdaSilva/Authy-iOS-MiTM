@@ -433,7 +433,11 @@ The script will prompt you for your backup password if you didn't create the `.e
 This file can be imported directly into Proton Authenticator. The script will automatically create this file for you if you select Proton Authenticator as your target app. Other apps use the standard `URIs.json` and `URIs.txt` files.
 
 > [!NOTE]
-> If you see "Decryption failed: Invalid padding length" as the decrypted_seed in your JSON file, you entered an incorrect backup password. Run the script again with the correct backup password.
+Credential export now rejects the whole batch if any entry fails validation. It reports only the count, token identifier, and a safe reason, exits with a nonzero status, and does not write a decrypted file or downstream URI exports. A padding failure may indicate a wrong backup password or damaged ciphertext.
+
+The captured `authenticator_tokens` schema supplies `digits`, but does not supply algorithm or period. For its 6-digit authenticator entries, this tool assumes SHA1 and 30 seconds, consistent with the existing export behavior and the usual Authy authenticator account flow. This is an interoperability assumption, not a value proven by the captured metadata or required by RFC 6238. Entries with other digit lengths require explicit `algorithm` and `period` metadata; unknown token types fail. A null `unique_iv` represents Authy's legacy zero IV, as documented by the repository's earlier compatibility change. Decrypted seeds are expected to be Base32 text; only an explicitly marked `seed_encoding: "raw"` entry is interpreted as key bytes and encoded into Base32. Verify an exported code against its source service before relying on a migration.
+
+RFC 6238 defines TOTP and recommends a 30-second time step, while allowing SHA256 and SHA512; it does not prove a captured account's parameters. Google's [Key URI Format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format) specifies the Base32 `secret`, label, issuer and optional algorithm, digits and period URI parameters. [RFC 6238](https://datatracker.ietf.org/doc/html/rfc6238) is the primary TOTP specification.
 
 ---
 
