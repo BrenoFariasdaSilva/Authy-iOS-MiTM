@@ -114,7 +114,7 @@ class SecretFileTests(unittest.TestCase):
             for command in commands:
                 result = subprocess.run([sys.executable, str(repo / command[0]), *command[1:]],
                                         input="1\n" if command[0] == "generate_uris.py" else "",
-                                        text=True, capture_output=True, env=env, cwd=repo)
+                                        text=True, capture_output=True, env=env, cwd=repo, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertNotIn("synthetic password", result.stdout + result.stderr)
                 self.assertNotIn("otpauth://", result.stdout + result.stderr)

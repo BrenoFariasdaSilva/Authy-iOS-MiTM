@@ -32,7 +32,7 @@ class CliTests(unittest.TestCase):
             env["BACKUP_PASSWORD"] = password
         result = subprocess.run([sys.executable, str(SCRIPT), *map(str, args)],
                                 input=input_text, text=True, capture_output=True, env=env,
-                                cwd=self.root)
+                                cwd=self.root, timeout=30)
         self.assertNotIn(PASSWORD, result.stdout + result.stderr)
         self.assertNotIn("otpauth://", result.stdout + result.stderr)
         return result
@@ -83,7 +83,7 @@ class CliTests(unittest.TestCase):
         answers = f"{self.capture}\n1\nn\n"
         env = dict(os.environ, BACKUP_PASSWORD=PASSWORD, AUTHY_OUTPUT_DIR=str(self.destination))
         result = subprocess.run([sys.executable, str(SCRIPT)], input=answers, text=True,
-                                capture_output=True, env=env, cwd=self.root)
+                                capture_output=True, env=env, cwd=self.root, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.destination / "Generated QR Codes").exists())
         cancelled = self.run_cli(input_text="")
