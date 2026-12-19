@@ -87,7 +87,7 @@ Features simplified setup, virtual environment support, improved code structure,
 
 This repository provides a guide and scripts to extract authenticator tokens from the [Authy iOS App](https://apps.apple.com/br/app/twilio-authy/id494168017) using [**MITMProxy** (Man-in-the-Middle proxy)](https://www.mitmproxy.org/). [Authy](https://apps.apple.com/br/app/twilio-authy/id494168017) is a popular two-factor authentication (2FA) app that provides an additional layer of security for your online accounts. However, it does not provide a built-in way to export or backup your tokens. Also, since the [Authy Desktop App was discontinued](https://help.twilio.com/articles/22771146070299-User-guide-End-of-Life-EOL-for-Twilio-Authy-Desktop-app), exporting tokens from the Authy Desktop App is no longer an option.  
 So, by using MITMProxy, it enables you to capture HTTPS traffic, extract encrypted tokens, and decrypt them to obtain authenticator seeds.
-In a short way, you install MITMProxy, set manually the proxy on your iOS device to be the MITMProxy installed on your computer, so, when you log-out and log back in, as your computer is the proxy for your iOS device, it will capture the HTTPS traffic from the Authy app, which contains your authenticator tokens file (`authenticator_tokens.json`) in encrypted form. After that, you can decrypt the tokens using a Python script and your backup password, which will give you access to your authenticator Time-based One-Time Password (TOTP) Uniform Resource Identifier (URI) for many Authenticator apps, such as [2FA](https://apps.apple.com/us/app/2fa-authenticator-2fas/id1217793794), [Aegis](https://getaegis.app/), [Google Authenticator](https://apps.apple.com/us/app/google-authenticator/id388497605), and [Microsoft Authenticator](https://www.microsoft.com/en/security/mobile-authenticator-app). With those URIs, you can import your tokens into any of those apps, or scan the generated QR codes for them. **Proton Authenticator** is now supported, but it requires a special JSON format for import, which is automatically generated as `proton_authenticator.json` by the script. See below for details.
+In a short way, you install MITMProxy, set manually the proxy on your iOS device to be the MITMProxy installed on your computer, so, when you log-out and log back in, as your computer is the proxy for your iOS device, it will capture the HTTPS traffic from the Authy app, which contains your authenticator tokens file (`authenticator_tokens.json`) in encrypted form. After that, you can decrypt the tokens using a Python script and your backup password and export validated TOTP credentials. See the destination matrix below for the specific import method each app supports.
 
 > [!NOTE]
 > You can also store the TOTP URIs in a password manager that supports TOTP, such as [Bitwarden](https://bitwarden.com/help/integrated-authenticator/). BitWarden, inside each login, there is a field below the password field called "Authenticator Key (TOTP)", where you can paste the TOTP URI, and BitWarden will automatically generate the TOTP codes for you. Unfortunately, to actually view the 30-second codes, you need a BitWarden Premium subscription, but this is a good option to store your TOTP URIs securely for backup purposes, rather than storing them in a text file or a JSON file, which is not secure.
@@ -427,7 +427,19 @@ python main.py export --input C:\private\export\decrypted_tokens.json --output-d
 python main.py verify --input C:\private\export\decrypted_tokens.json
 ```
 
-`check` tests installed dependencies and required capture fields without decrypting or printing secrets. `verify` compares decrypted entries with Authy offline through masked prompts and writes no files; `export --verify` performs that comparison before export. Valid targets are `2FA`, `Aegis`, `Google Authenticator`, `Microsoft Authenticator`, and `Proton Authenticator`. Quote names containing spaces. Add `--qr` to `export` only when local QR images are needed. QR generation is off by default.
+`check` tests installed dependencies and required capture fields without decrypting or printing secrets. `verify` compares decrypted entries with Authy offline through masked prompts and writes no files; `export --verify` performs that comparison before export. Valid targets are `2FA` (2FAS Auth), `Aegis`, `Google Authenticator`, `Microsoft Authenticator`, and `Proton Authenticator`. Quote names containing spaces. Add `--qr` to `export` only when local QR images are needed. QR generation is off by default.
+
+| Target | Direct bulk file from this tool | Other path | Evidence and validation |
+| --- | --- | --- | --- |
+| Aegis | `aegis_uris.txt`: plaintext `otpauth://` URI per line, **not** a native vault backup | Individual QR images | [Aegis import text](https://github.com/beemdevelopment/Aegis/blob/d5b5246efee1fa2c0cf2466e3df87a4f8b33a2f8/app/src/main/res/values/strings.xml) and [URI importer](https://github.com/beemdevelopment/Aegis/blob/d5b5246efee1fa2c0cf2466e3df87a4f8b33a2f8/app/src/main/java/com/beemdevelopment/aegis/importers/GoogleAuthUriImporter.java); synthetic URI parsing only, no Aegis app import run |
+| 2FAS Auth | `twofas_backup.2fas`: unencrypted Android schema 4 backup | Individual QR images | [2FAS import help](https://2fas.com/support/2fas-auth-mobile-app/which-imports-are-supported-in-the-2fas-app/), [schema](https://github.com/twofas/2fas-android/blob/4ad83b2b94967993db55dd36dcb2e258646eb7b6/data/services/src/main/java/com/twofasapp/data/services/domain/BackupContent.kt), [service fields](https://github.com/twofas/2fas-android/blob/4ad83b2b94967993db55dd36dcb2e258646eb7b6/data/services/src/main/java/com/twofasapp/data/services/domain/BackupService.kt); synthetic schema and URI checks only, no Android or iOS app import run |
+| Proton Authenticator | `proton_authenticator.json`: plaintext version 1 export | Individual QR images | [Proton exporter and importer](https://github.com/protonpass/proton-pass-common/blob/c566d8e0efb9b7ba29f715280d1e42c22560ebcc/proton-authenticator/src/entry/exporter.rs); synthetic shape and URI checks only, no Proton app import run |
+| Google Authenticator | None | Individual QR images | No bulk file verified; no app version tested |
+| Microsoft Authenticator | None | Individual QR images; confirm each account in app | No bulk file verified; no app version tested |
+
+All runs also produce `URIs.json` and `URIs.txt` for local interchange. `URIs.json` is this project's `{ "URIs": [{ "name": ..., "uri": ... }] }` format, **not** a direct import file for every authenticator. `URIs.txt` is a URI list; only the Aegis import path above is confirmed as bulk. Neither file is interchangeable with a `.2fas` backup or Proton export. These checks used source commits shown in the table, not installed target app versions. The direct file paths are source-supported and synthetic-validated, but target-app acceptance remains untested.
+
+The exporter accepts only validated TOTP entries. Issuer and account label are encoded separately in URIs; digits (6–8), SHA1/SHA256/SHA512 and period (1–3600 seconds) are retained. The 2FAS backup also stores these fields explicitly. Duplicate labels remain separate entries. For 2FAS, duplicate secrets in the export batch cause a whole-batch failure because its importer filters existing secrets; an already present secret on the destination can still be skipped. Unsupported types, malformed secrets and incomplete batches fail before any export file is written. After success, the command prints `successful`, `unsupported` and `skipped` counts for the selected target without credentials; unsupported or skipped entries are never silently omitted.
 
 The backup password is read from a masked prompt in an interactive terminal or from `BACKUP_PASSWORD` already present in the process environment. Set it through a secret manager or inherited environment for automation; do not put the password in a command argument or shell assignment that could enter history. A missing password in a noninteractive process fails. Use a new private output directory for each export because existing files are never overwritten. The separate `decrypt.py`, `generate_uris.py`, and `generate_qr_codes.py` commands remain available for compatibility; the latter two retain their interactive or explicit opt-in behavior.
 
@@ -477,7 +489,7 @@ The comparison uses the exported SHA1, SHA256 or SHA512 algorithm, 6–8 digits 
 }
 ```
 
-This file can be imported directly into Proton Authenticator. The script will automatically create this file for you if you select Proton Authenticator as your target app. Other apps use the standard `URIs.json` and `URIs.txt` files.
+This matches Proton's documented open-source version 1 export shape. The script creates it when Proton Authenticator is selected. Actual target-app import has not been run here.
 
 > [!NOTE]
 Credential export now rejects the whole batch if any entry fails validation. It reports only the count, entry number, and a safe reason, exits with a nonzero status, and does not create a new decrypted file or downstream URI exports. Existing exports remain untouched. A padding failure may indicate a wrong backup password or damaged ciphertext.
@@ -504,19 +516,13 @@ To resolve or prevent these issues:
   - **WSL (Windows Subsystem for Linux)**
   - **Git Bash**
   - **macOS/Linux**
-4. As a fallback, use the `URIs.json` file — it contains all **otpauth URIs** your authenticator app can import directly.
-  - Most apps (Google Authenticator, Authy, Bitwarden, etc.) support importing from URIs.
-  - Generate QR images locally with `generate_qr_codes.py --generate`; images contain reusable secrets.
+4. As a fallback, use individual local QR images if your app supports scanning them. For Aegis bulk import, use `aegis_uris.txt`.
 
 ---
 
 ### About `URIs.json`
 
-The `URIs.json` file serves as a direct backup of all generated **TOTP URIs**.  
-If QR generation fails, you can still:
-
-- Import `URIs.json` directly into your preferred authenticator app; or  
-- Generate QR images locally with `generate_qr_codes.py --generate` if needed. Never submit **otpauth://** URIs to an online QR service.
+`URIs.json` is a project-specific list of TOTP URIs for local tools and QR generation. It is not a native authenticator backup. `URIs.txt` contains one URI per line. Never submit **otpauth://** URIs to an online QR service.
 
 ---
 

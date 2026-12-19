@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -81,10 +82,11 @@ class CredentialTests(unittest.TestCase):
             path = os.path.join(directory, "URIs")
             with contextlib.redirect_stdout(io.StringIO()):
                 generate_uris.handle_uri_generation(
-                    {"success": True, "decrypted_authenticator_tokens": credentials}, "2FA", path)
+                    {"success": True, "decrypted_authenticator_tokens": credentials}, "Aegis", path)
             with open(path + ".json") as source:
                 items = json.load(source)["URIs"]
             self.assertEqual([item["name"] for item in items], ["a_B:C /user"] * 2)
+            self.assertEqual((Path(path).parent / "aegis_uris.txt").read_text().count("otpauth://"), 2)
             self.assertTrue(generate_qr_codes.validate_uris_data({"URIs": items}))
             with patch("generate_qr_codes.qrcode.make") as image:
                 with contextlib.redirect_stderr(io.StringIO()):

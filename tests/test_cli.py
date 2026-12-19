@@ -97,6 +97,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("export", "--input", decrypted,
                                       "--output-dir", self.destination, "--target", "2FA",
                                       "--qr").returncode, 0)
+        self.assertTrue((self.destination / "twofas_backup.2fas").exists())
         images = list((self.destination / "Generated QR Codes").glob("*.png"))
         self.assertEqual(len(images), 1)
         self.assertEqual(images[0].read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
