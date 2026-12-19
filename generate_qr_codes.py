@@ -1,5 +1,6 @@
 """Render validated OTP URI exports as QR codes."""
 import json
+import io
 import os
 import re
 import urllib.parse
@@ -8,6 +9,7 @@ import qrcode
 from tqdm import tqdm
 
 from decrypt import CredentialError, _base32_secret
+from secret_files import output_dir, write_batch
 
 
 def read_uris_file(input_file):
@@ -48,18 +50,34 @@ def sanitize_filename(name):
 
 def generate_qr_codes_for_uris(data, folder_name):
     validate_uris_data(data)
-    os.makedirs(folder_name, exist_ok=True)
+    directory = output_dir(folder_name)
+    files = {}
     for index, item in enumerate(tqdm(data["URIs"], desc="Generating QR Codes", unit="QR"), 1):
         filename = f"{index:04d}_{sanitize_filename(item['name'])}.png"
-        qrcode.make(item["uri"]).save(os.path.join(folder_name, filename))
+        image = io.BytesIO()
+        qrcode.make(item["uri"]).save(image, format="PNG")
+        files[filename] = image.getvalue()
+    write_batch(directory, files)
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--generate", action="store_true", help="explicitly generate reusable-secret QR images")
+    parser.add_argument("--output-dir", default=os.getenv("AUTHY_OUTPUT_DIR"))
+    parser.add_argument("--input")
+    args = parser.parse_args()
+    if not args.generate:
+        print("QR images contain reusable secrets. Pass --generate to create them locally.")
+        return 1
     try:
-        data = read_uris_file("URIs.json")
+        if not args.output_dir:
+            raise ValueError("output directory required")
+        directory = output_dir(args.output_dir)
+        data = read_uris_file(args.input or directory / "URIs.json")
         validate_uris_data(data)
-        generate_qr_codes_for_uris(data, "Generated QR Codes")
-        print("QR codes generated")
+        generate_qr_codes_for_uris(data, directory / "Generated QR Codes")
+        print(f"QR images contain reusable secrets. Generated locally in {directory / 'Generated QR Codes'}")
         return 0
     except (OSError, ValueError, CredentialError):
         print("QR generation failed")

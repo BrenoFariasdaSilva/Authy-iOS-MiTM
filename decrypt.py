@@ -6,11 +6,13 @@ import os
 import re
 from dataclasses import dataclass
 from getpass import getpass
+import warnings
+from getpass import GetPassWarning
 
 from cryptography.hazmat.primitives import hashes, padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-from dotenv import load_dotenv
+from secret_files import output_dir, write_batch
 
 
 class CredentialError(ValueError):
@@ -136,8 +138,6 @@ def decrypt_all_tokens(tokens, backup_password):
     credentials, failures, seen = [], [], set()
     for index, token in enumerate(tokens):
         identifier = str(index + 1)
-        if isinstance(token, dict) and isinstance(token.get("unique_id"), str):
-            identifier = token["unique_id"] if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", token["unique_id"]) else identifier
         try:
             credential = validate_token(token, backup_password)
             if credential.unique_id in seen:
@@ -161,28 +161,36 @@ def process_authenticator_data(input_file, output_file, backup_password):
         if not isinstance(data, dict):
             raise CredentialError("invalid input schema")
         credentials = decrypt_all_tokens(data.get("authenticator_tokens"), backup_password)
-        # Only write after the complete batch validates. Existing outputs must not
-        # survive a failed run and be mistaken for fresh credentials.
-        with open(output_file, "w", encoding="utf-8") as destination:
-            json.dump({"message": "success", "success": True,
-                       "decrypted_authenticator_tokens": credentials}, destination, indent=4)
-    except (OSError, json.JSONDecodeError, CredentialError) as error:
-        if os.path.exists(output_file):
-            os.remove(output_file)
+        payload = json.dumps({"message": "success", "success": True,
+                              "decrypted_authenticator_tokens": credentials}, indent=4).encode()
+        write_batch(os.path.dirname(os.path.abspath(output_file)),
+                    {os.path.basename(output_file): payload})
+    except (OSError, ValueError, json.JSONDecodeError, CredentialError) as error:
         if isinstance(error, CredentialError) and str(error) == "credential batch rejected":
             raise
         raise CredentialError("input or output validation failed") from None
 
 
 def main():
-    load_dotenv()
-    password = os.getenv("BACKUP_PASSWORD") or getpass("Backup password: ")
+    import argparse
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--input", default=os.getenv("AUTHY_INPUT"))
+    parser.add_argument("--output-dir", default=os.getenv("AUTHY_OUTPUT_DIR"))
+    args = parser.parse_args()
     try:
-        process_authenticator_data("authenticator_tokens.json", "decrypted_tokens.json", password)
-    except CredentialError as error:
-        print(error)
+        if not args.input:
+            raise ValueError("capture path required")
+        password = os.getenv("BACKUP_PASSWORD")
+        if not password:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", GetPassWarning)
+                password = getpass("Backup password: ")
+        directory = output_dir(args.output_dir)
+        process_authenticator_data(args.input, directory / "decrypted_tokens.json", password)
+    except (CredentialError, OSError, ValueError, GetPassWarning, EOFError):
+        print("Decryption failed; no existing export was changed")
         return 1
-    print("Validated credentials written to decrypted_tokens.json")
+    print(f"Validated credentials written to {directory / 'decrypted_tokens.json'}")
     return 0
 
 

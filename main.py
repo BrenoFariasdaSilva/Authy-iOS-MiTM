@@ -4,6 +4,7 @@ import platform # For getting the operating system name
 import subprocess # For running a command in the terminal
 import sys # For getting the current Python interpreter
 from colorama import Style # For coloring the terminal
+from secret_files import output_dir
 
 # Macros:
 class BackgroundColors: # Colors for the terminal
@@ -16,7 +17,7 @@ class BackgroundColors: # Colors for the terminal
    CLEAR_TERMINAL = "\033[H\033[J" # Clear the terminal
 
 # Execution Constants:
-VERBOSE = False # Set to True to output verbose messages
+VERBOSE = False # Keep secret paths and token material out of debug output
 
 # Sound Constants:
 SOUND_COMMANDS = {"Darwin": "afplay", "Linux": "aplay", "Windows": "start"} # The commands to play a sound for each operating system
@@ -50,7 +51,7 @@ def verify_filepath_exists(filepath):
    :return: True if the file or folder exists, False otherwise
    """
 
-   verbose_output(f"{BackgroundColors.GREEN}Verifying if the file or folder exists at the path: {BackgroundColors.CYAN}{filepath}{Style.RESET_ALL}") # Output the verbose message
+   verbose_output("Checking local file")
 
    return os.path.exists(filepath) # Return True if the file or folder exists, False otherwise
 
@@ -63,7 +64,7 @@ def run_script(script_name):
    :return: None
    """
 
-   verbose_output(f"{BackgroundColors.GREEN}Running script: {BackgroundColors.CYAN}{script_name}{Style.RESET_ALL}")
+   verbose_output("Running migration step")
 
    try:
       result = subprocess.run([sys.executable, script_name], check=True) # Run the script using the current venv Python interpreter
@@ -98,16 +99,30 @@ def main():
 
    print(f"{BackgroundColors.CLEAR_TERMINAL}{BackgroundColors.BOLD}{BackgroundColors.GREEN}Welcome to the {BackgroundColors.CYAN}Authy Tokens Decryptor{BackgroundColors.GREEN} Program!{Style.RESET_ALL}", end="\n\n") # Output the Welcome message
 
+   try:
+      directory = output_dir(os.getenv("AUTHY_OUTPUT_DIR"))
+   except (OSError, ValueError):
+      print("Private output directory unavailable")
+      return 1
+   os.environ["AUTHY_OUTPUT_DIR"] = str(directory)
+   print(f"Private export directory: {directory}")
+   if not os.getenv("AUTHY_INPUT"):
+      os.environ["AUTHY_INPUT"] = input("Path to encrypted capture JSON: ").strip()
    scripts = {"decrypt.py": False, "generate_uris.py": False, "generate_qr_codes.py": True} # Dictionary of scripts to run in order
 
    for script, requires_confirmation in scripts.items(): # Loop through the scripts dictionary
       if requires_confirmation: # If the script requires user confirmation
          while True: # Keep asking until the user enters a valid response
-            user_input = input(f"{BackgroundColors.GREEN}Run {BackgroundColors.CYAN}{script}{BackgroundColors.GREEN}? (Y/n): ").strip().lower()
-            if user_input in ["y", "yes", ""]: # Valid response for "yes"
-               run_script(script) # Run the script
+            print("QR images contain reusable secrets. Generate only if needed.")
+            user_input = input(f"{BackgroundColors.GREEN}Run {BackgroundColors.CYAN}{script}{BackgroundColors.GREEN}? (y/N): ").strip().lower()
+            if user_input in ["y", "yes"]: # Explicit opt-in
+               try:
+                  subprocess.run([sys.executable, script, "--generate"], check=True)
+               except subprocess.CalledProcessError:
+                  print("QR generation failed")
+                  return 1
                break # Exit the loop after running the script
-            elif user_input in ["n", "no"]: # Valid response for "no"
+            elif user_input in ["n", "no", ""]: # Default is no
                print(f"{BackgroundColors.YELLOW}Skipping {script}.{Style.RESET_ALL}")
                break # Exit the loop after skipping
             else:
@@ -119,6 +134,7 @@ def main():
    print(f"{BackgroundColors.BOLD}{BackgroundColors.GREEN}Authy Tokens Decryptor Program finished!{Style.RESET_ALL}") # Output the success message
 
    atexit.register(play_sound) if RUN_FUNCTIONS["Play Sound"] else None # Register the play_sound function to be called when the program finishes
+   return 0
 
 if __name__ == "__main__":
    """
@@ -127,4 +143,4 @@ if __name__ == "__main__":
    :return: None
    """
 
-   main() # Call the main function
+   raise SystemExit(main()) # Call the main function
