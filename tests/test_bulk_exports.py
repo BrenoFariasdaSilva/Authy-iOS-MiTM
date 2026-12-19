@@ -43,7 +43,7 @@ class BulkExportTests(unittest.TestCase):
     def test_twofas_schema_four_preserves_parameters(self):
         self.first.update(digits=8, algorithm="SHA256", period=45)
         self.export("2FA", self.first, self.second)
-        data = json.loads((self.root / "twofas_backup.2fas").read_text())
+        data = json.loads((self.root / "twofas_backup.2fas").read_text(encoding="utf-8"))
         self.assertEqual(data["schemaVersion"], 4)
         self.assertEqual(set(data), {"services", "groups", "updatedAt", "schemaVersion",
                                      "appVersionCode", "appVersionName", "appOrigin", "account",

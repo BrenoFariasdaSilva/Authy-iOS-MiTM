@@ -24,17 +24,20 @@ class SecretFileTests(unittest.TestCase):
         directory = secret_files.output_dir()
         try:
             self.assertFalse(directory.resolve().is_relative_to(Path(__file__).resolve().parents[1]))
-            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
         finally:
             directory.rmdir()
 
     def test_private_atomic_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as root:
             directory = secret_files.output_dir(Path(root) / "private")
-            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
             secret_files.write_batch(directory, {"secret.txt": b"synthetic"})
             target = directory / "secret.txt"
-            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
             with self.assertRaises(FileExistsError):
                 secret_files.write_batch(directory, {"secret.txt": b"changed"})
             self.assertEqual(target.read_bytes(), b"synthetic")
@@ -114,7 +117,7 @@ class SecretFileTests(unittest.TestCase):
             for command in commands:
                 result = subprocess.run([sys.executable, str(repo / command[0]), *command[1:]],
                                         input="1\n" if command[0] == "generate_uris.py" else "",
-                                        text=True, capture_output=True, env=env, cwd=repo)
+                                        text=True, capture_output=True, env=env, cwd=repo, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertNotIn("synthetic password", result.stdout + result.stderr)
                 self.assertNotIn("otpauth://", result.stdout + result.stderr)
@@ -124,7 +127,8 @@ class SecretFileTests(unittest.TestCase):
             self.assertEqual(len(qr), 1)
             self.assertEqual(qr[0].read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
             for path in [*directory.glob("*.json"), directory / "URIs.txt", *qr]:
-                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                if os.name == "posix":
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 import base64
 import getpass
 import hmac
+import sys
 import time
 import warnings
 
@@ -20,6 +21,8 @@ def _totp(token, timestamp):
 
 def _hidden(prompt):
     # Never allow getpass to fall back to echoing a code.
+    if not sys.stdin.isatty():
+        raise getpass.GetPassWarning("hidden input unavailable")
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         return getpass.getpass(prompt)
