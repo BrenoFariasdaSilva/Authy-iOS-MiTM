@@ -1,146 +1,179 @@
-import atexit # For playing a sound when the program finishes
-import os # For running a command in the terminal
-import platform # For getting the operating system name
-import subprocess # For running a command in the terminal
-import sys # For getting the current Python interpreter
-from colorama import Style # For coloring the terminal
+"""Unified local CLI for validating and exporting captured TOTP credentials."""
+import argparse
+import importlib.util
+import json
+import os
+import sys
+import warnings
+from getpass import GetPassWarning, getpass
+from pathlib import Path
+
 from secret_files import output_dir
+TARGETS = ("2FA", "Aegis", "Google Authenticator", "Microsoft Authenticator", "Proton Authenticator")
 
-# Macros:
-class BackgroundColors: # Colors for the terminal
-   CYAN = "\033[96m" # Cyan
-   GREEN = "\033[92m" # Green
-   YELLOW = "\033[93m" # Yellow
-   RED = "\033[91m" # Red
-   BOLD = "\033[1m" # Bold
-   UNDERLINE = "\033[4m" # Underline
-   CLEAR_TERMINAL = "\033[H\033[J" # Clear the terminal
+VERBOSE = False  # Kept for callers of the previous entry point.
 
-# Execution Constants:
-VERBOSE = False # Keep secret paths and token material out of debug output
 
-# Sound Constants:
-SOUND_COMMANDS = {"Darwin": "afplay", "Linux": "aplay", "Windows": "start"} # The commands to play a sound for each operating system
-SOUND_FILE = "./.assets/Sounds/NotificationSound.wav" # The path to the sound file
-
-# RUN_FUNCTIONS:
-RUN_FUNCTIONS = {
-   "Play Sound": True, # Set to True to play a sound when the program finishes
-}
-
-def verbose_output(true_string="", false_string=""):
-   """
-   Outputs a message if the VERBOSE constant is set to True.
-
-   :param true_string: The string to be outputted if the VERBOSE constant is set to True.
-   :param false_string: The string to be outputted if the VERBOSE constant is set to False.
-   :return: None
-   """
-
-   if VERBOSE and true_string != "": # If the VERBOSE constant is set to True and the true_string is set
-      print(true_string) # Output the true statement string
-   elif false_string != "": # If the false_string is set
-      print(false_string) # Output the false statement string
+class MigrationError(Exception):
+    pass
 
 
 def verify_filepath_exists(filepath):
-   """
-   Verify if a file or folder exists at the specified path.
-
-   :param filepath: Path to the file or folder
-   :return: True if the file or folder exists, False otherwise
-   """
-
-   verbose_output("Checking local file")
-
-   return os.path.exists(filepath) # Return True if the file or folder exists, False otherwise
+    """Compatibility helper for callers of the previous entry point."""
+    return Path(filepath).exists()
 
 
-def run_script(script_name):
-   """
-   Runs a Python script using the current venv Python interpreter.
-
-   :param script_name: Name of the script to run
-   :return: None
-   """
-
-   verbose_output("Running migration step")
-
-   try:
-      result = subprocess.run([sys.executable, script_name], check=True) # Run the script using the current venv Python interpreter
-
-   except subprocess.CalledProcessError: # If the script failed to run
-      print(f"{BackgroundColors.RED}Script {BackgroundColors.CYAN}{script_name}{BackgroundColors.RED} failed to run.{Style.RESET_ALL}")
-      exit(1)
+def capture_shape(path):
+    """Check the outer capture schema without displaying token material."""
+    with open(path, encoding="utf-8") as source:
+        data = json.load(source)
+    if not isinstance(data, dict) or not isinstance(data.get("authenticator_tokens"), list) or not data["authenticator_tokens"]:
+        raise MigrationError("Invalid capture shape")
+    for entry in data["authenticator_tokens"]:
+        if not isinstance(entry, dict) or not all(field in entry for field in (
+                "unique_id", "name", "account_type", "encrypted_seed", "salt",
+                "key_derivation_iterations", "digits", "unique_iv")):
+            raise MigrationError("Invalid capture shape")
+    return len(data["authenticator_tokens"])
 
 
-def play_sound():
-   """
-   Plays a sound when the program finishes.
-
-   :return: None
-   """
-
-   if verify_filepath_exists(SOUND_FILE): # If the sound file exists
-      if platform.system() in SOUND_COMMANDS: # If the platform.system() is in the SOUND_COMMANDS dictionary
-         os.system(f"{SOUND_COMMANDS[platform.system()]} {SOUND_FILE}") # Play the sound
-      else: # If the platform.system() is not in the SOUND_COMMANDS dictionary
-         print(f"{BackgroundColors.RED}The {BackgroundColors.CYAN}platform.system(){BackgroundColors.RED} is not in the {BackgroundColors.CYAN}SOUND_COMMANDS dictionary{BackgroundColors.RED}. Please add it!{Style.RESET_ALL}")
-   else: # If the sound file does not exist
-      print(f"{BackgroundColors.RED}Sound file {BackgroundColors.CYAN}{SOUND_FILE}{BackgroundColors.RED} not found. Make sure the file exists.{Style.RESET_ALL}")
+def check(path):
+    missing = [name for name in ("cryptography", "qrcode", "PIL", "tqdm")
+               if importlib.util.find_spec(name) is None]
+    if missing:
+        raise MigrationError("Missing dependencies: " + ", ".join(missing))
+    count = capture_shape(path)
+    print(f"Preflight passed: {count} capture entries have required fields; credentials were not decrypted")
 
 
-def main():
-   """
-   Main function.
-
-   :return: None
-   """
-
-   print(f"{BackgroundColors.CLEAR_TERMINAL}{BackgroundColors.BOLD}{BackgroundColors.GREEN}Welcome to the {BackgroundColors.CYAN}Authy Tokens Decryptor{BackgroundColors.GREEN} Program!{Style.RESET_ALL}", end="\n\n") # Output the Welcome message
-
-   try:
-      directory = output_dir(os.getenv("AUTHY_OUTPUT_DIR"))
-   except (OSError, ValueError):
-      print("Private output directory unavailable")
-      return 1
-   os.environ["AUTHY_OUTPUT_DIR"] = str(directory)
-   print(f"Private export directory: {directory}")
-   if not os.getenv("AUTHY_INPUT"):
-      os.environ["AUTHY_INPUT"] = input("Path to encrypted capture JSON: ").strip()
-   scripts = {"decrypt.py": False, "generate_uris.py": False, "generate_qr_codes.py": True} # Dictionary of scripts to run in order
-
-   for script, requires_confirmation in scripts.items(): # Loop through the scripts dictionary
-      if requires_confirmation: # If the script requires user confirmation
-         while True: # Keep asking until the user enters a valid response
-            print("QR images contain reusable secrets. Generate only if needed.")
-            user_input = input(f"{BackgroundColors.GREEN}Run {BackgroundColors.CYAN}{script}{BackgroundColors.GREEN}? (y/N): ").strip().lower()
-            if user_input in ["y", "yes"]: # Explicit opt-in
-               try:
-                  subprocess.run([sys.executable, script, "--generate"], check=True)
-               except subprocess.CalledProcessError:
-                  print("QR generation failed")
-                  return 1
-               break # Exit the loop after running the script
-            elif user_input in ["n", "no", ""]: # Default is no
-               print(f"{BackgroundColors.YELLOW}Skipping {script}.{Style.RESET_ALL}")
-               break # Exit the loop after skipping
-            else:
-               print(f"{BackgroundColors.RED}Invalid input. Please enter Y, N, yes, or no.{Style.RESET_ALL}")
-      else: # If the script does not require user confirmation
-         run_script(script) # Run the script without user confirmation
+def read_password():
+    password = os.getenv("BACKUP_PASSWORD")
+    if password:
+        return password
+    if not sys.stdin.isatty():
+        raise MigrationError("Set BACKUP_PASSWORD in the process environment or run in a terminal")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GetPassWarning)
+        password = getpass("Backup password: ")
+    if not password:
+        raise MigrationError("Backup password required")
+    return password
 
 
-   print(f"{BackgroundColors.BOLD}{BackgroundColors.GREEN}Authy Tokens Decryptor Program finished!{Style.RESET_ALL}") # Output the success message
+def decrypted_data(path):
+    with open(path, encoding="utf-8") as source:
+        return json.load(source)
 
-   atexit.register(play_sound) if RUN_FUNCTIONS["Play Sound"] else None # Register the play_sound function to be called when the program finishes
-   return 0
+
+def decrypt_capture(path, directory):
+    from decrypt import process_authenticator_data
+    destination = directory / "decrypted_tokens.json"
+    process_authenticator_data(path, destination, read_password())
+    print("Decryption completed")
+    return destination
+
+
+def export_credentials(path, directory, target, qr=False, verify=False):
+    from generate_uris import APPS, handle_uri_generation
+    if target not in APPS:
+        raise MigrationError("Unsupported target; see --help for available targets")
+    data = decrypted_data(path)
+    statuses = handle_uri_generation(data, target, str(directory / "URIs"), verify=verify)
+    if any("hidden input unavailable" in status for status in statuses):
+        raise MigrationError("Verification prompt unavailable")
+    if qr:
+        from generate_qr_codes import generate_qr_codes_for_uris
+        uris = decrypted_data(directory / "URIs.json")
+        generate_qr_codes_for_uris(uris, directory / "Generated QR Codes")
+        print("QR images generated locally; they contain reusable secrets")
+    print("Export completed")
+
+
+def verify_credentials(path):
+    from generate_uris import _validated_batch
+    from offline_totp import compare_entry
+    tokens = _validated_batch(decrypted_data(path), "2FA")
+    print("Offline comparison: check clock sync and keep Authy until each entry matches")
+    for index, token in enumerate(tokens, 1):
+        status = compare_entry(token)
+        print(f"Entry {index}: {status}")
+        if "hidden input unavailable" in status:
+            raise MigrationError("Verification prompt unavailable")
+
+
+def prompt(text):
+    try:
+        return input(text).strip()
+    except (EOFError, KeyboardInterrupt):
+        raise MigrationError("Prompt cancelled") from None
+
+
+def interactive():
+    APPS = TARGETS
+    print("Authy migration: local exports contain reusable secrets")
+    path = os.getenv("AUTHY_INPUT") or prompt("Path to encrypted capture JSON: ")
+    if not path:
+        raise MigrationError("Capture path required")
+    directory = output_dir(os.getenv("AUTHY_OUTPUT_DIR"))
+    print(f"Private export directory: {directory}")
+    check(path)
+    destination = decrypt_capture(path, directory)
+    for index, name in enumerate(APPS, 1):
+        print(f"{index}. {name}")
+    choice = prompt("Choose target number: ")
+    if not choice.isdigit() or not 1 <= int(choice) <= len(APPS):
+        raise MigrationError("Unsupported target")
+    export_credentials(destination, directory, APPS[int(choice) - 1])
+    answer = prompt("QR images contain reusable secrets. Generate locally? (y/N): ").lower()
+    if answer in ("y", "yes"):
+        from generate_qr_codes import generate_qr_codes_for_uris
+        generate_qr_codes_for_uris(decrypted_data(directory / "URIs.json"), directory / "Generated QR Codes")
+        print("QR images generated locally; they contain reusable secrets")
+    elif answer not in ("", "n", "no"):
+        raise MigrationError("Invalid QR choice")
+    print("Migration completed")
+
+
+def parser():
+    result = argparse.ArgumentParser(description="Validate, decrypt, export, or verify captured TOTP credentials", allow_abbrev=False)
+    modes = result.add_subparsers(dest="mode")
+    for name in ("check", "decrypt", "export", "verify"):
+        mode = modes.add_parser(name, allow_abbrev=False)
+        mode.add_argument("--input", required=True, help="capture JSON for check/decrypt; decrypted JSON for export/verify")
+        if name in ("decrypt", "export"):
+            mode.add_argument("--output-dir", required=True, help="private directory for new files (mode 0700 on POSIX)")
+        if name == "export":
+            mode.add_argument("--target", required=True, choices=TARGETS)
+            mode.add_argument("--qr", action="store_true", help="generate local QR images containing reusable secrets")
+            mode.add_argument("--verify", action="store_true", help="compare entries interactively before export")
+    return result
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    try:
+        if args.mode is None:
+            interactive()
+        elif args.mode == "check":
+            check(args.input)
+        elif args.mode == "decrypt":
+            decrypt_capture(args.input, output_dir(args.output_dir))
+        elif args.mode == "export":
+            export_credentials(args.input, output_dir(args.output_dir), args.target, args.qr, args.verify)
+        elif args.mode == "verify":
+            verify_credentials(args.input)
+        return 0
+    except (MigrationError, OSError, ValueError, EOFError, KeyboardInterrupt, GetPassWarning):
+        # Error details may include paths or sensitive data from lower layers.
+        print("Migration failed; check input, credentials, prompts, and private output", file=sys.stderr)
+        return 1
+    except Exception as error:
+        from decrypt import CredentialError
+        if isinstance(error, CredentialError):
+            print("Migration failed; credential or export validation rejected", file=sys.stderr)
+            return 1
+        raise
+
 
 if __name__ == "__main__":
-   """
-   This is the standard boilerplate that calls the main() function.
-
-   :return: None
-   """
-
-   raise SystemExit(main()) # Call the main function
+    raise SystemExit(main())
